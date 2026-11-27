@@ -167,7 +167,7 @@ class App(tk.Tk):
         body.pack(fill="both", expand=True)
         self.canvas = tk.Canvas(body, highlightthickness=0)
         scroll = ttk.Scrollbar(body, orient="vertical",
-                               command=self.canvas.yview)
+                               command=self._scrollbar_command)
         self.canvas.configure(yscrollcommand=scroll.set)
         self.canvas.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
@@ -208,7 +208,18 @@ class App(tk.Tk):
         self.canvas.unbind_all("<MouseWheel>")
 
     def _on_wheel(self, event):
+        bbox = self.canvas.bbox("all")
+        if bbox is None or bbox[3] - bbox[1] <= self.canvas.winfo_height():
+            return
         self.canvas.yview_scroll(int(-event.delta / 120), "units")
+
+    def _scrollbar_command(self, *args):
+        # scrollregion 小于窗口时 Tk 仍按 units 移动画布原点，需自行夹紧
+        bbox = self.canvas.bbox("all")
+        if bbox is None or bbox[3] - bbox[1] <= self.canvas.winfo_height():
+            self.canvas.yview_moveto(0)
+            return
+        self.canvas.yview(*args)
 
     # ---------------------------------------------------------- 清单
     def _load_map(self):
@@ -247,11 +258,14 @@ class App(tk.Tk):
         for row in self.rows:
             meter = row.meter
             hay = f"{meter.name} {meter.address} {meter.group} {meter.note}".lower()
-            if not tokens or all(token in hay for token in tokens):
-                row.grid()
-                self.visible_rows.append(row)
-            else:
+            if tokens and not all(token in hay for token in tokens):
                 row.grid_remove()
+                continue
+            row.grid(row=len(self.visible_rows), column=0, sticky="ew")
+            self.visible_rows.append(row)
+        self.update_idletasks()
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+        self.canvas.yview_moveto(0)
         self.count_var.set(f"共 {len(self.meters)} 块，显示 {len(self.visible_rows)} 块")
 
     def _check_visible(self, value: bool):
