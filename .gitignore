@@ -7,3 +7,10 @@ tools/meter_sim.json
 tools/captures/
 __pycache__/
 *.pyc
+
+# CoManage 现场清单与本地配置（含真实地址/串口，不提交）
+CoManage/.env
+CoManage/map.csv
+CoManage/.env.tmp
+CoManage/map.csv.tmp
+
