@@ -45,8 +45,10 @@ class App(tk.Tk):
         self.passive_pending = False
         self.task_seq = 0
         self.logs = deque(maxlen=500)
+        self.passive_logs = deque(maxlen=500)
         self.log_window = None
         self.log_text = None
+        self.passive_text = None
         self.query_dialogs: dict[str, QueryDialog] = {}
         self.monitor_window: MonitorWindow | None = None
 
@@ -440,7 +442,7 @@ class App(tk.Tk):
             self.passive_button.configure(text="被动刷新", style="TButton")
             self.status_var.set(detail or "被动刷新启动失败")
             if detail:
-                self.append_log(detail)
+                self.append_log(detail, passive=True)
         self._update_controls()
 
     def _notify_busy(self):
@@ -829,7 +831,8 @@ class App(tk.Tk):
         if kind == "conn":
             self._on_conn(data)
         elif kind == "log":
-            self.append_log(data.get("text", ""))
+            self.append_log(data.get("text", ""),
+                            passive=data.get("channel") == "passive")
         elif kind == "task_start":
             self._on_task_start(data)
         elif kind == "task_progress":
@@ -934,7 +937,7 @@ class App(tk.Tk):
         if data.get("source") == "passive" and not error:
             self.append_log(f"被动刷新 {row.meter.name} {address}："
                             f"{data.get('energy') or '—'}，"
-                            f"{data.get('relay') or '—'}")
+                            f"{data.get('relay') or '—'}", passive=True)
         if error:
             self.append_log(f"{row.meter.name} {address}：{error}")
 
@@ -1108,18 +1111,37 @@ class App(tk.Tk):
             self.bus.cancel_current()
 
     # ---------------------------------------------------------- 日志
-    def append_log(self, text: str):
+    def append_log(self, text: str, passive: bool = False):
         if not text:
             return
         import time as _time
         line = f"{_time.strftime('%H:%M:%S')}  {text}"
-        self.logs.append(line)
-        if self.log_text is not None and self.log_window is not None \
+        buffer = self.passive_logs if passive else self.logs
+        buffer.append(line)
+        text_widget = self.passive_text if passive else self.log_text
+        if text_widget is not None and self.log_window is not None \
                 and self.log_window.winfo_exists():
-            self.log_text.configure(state="normal")
-            self.log_text.insert("end", line + "\n")
-            self.log_text.see("end")
-            self.log_text.configure(state="disabled")
+            text_widget.configure(state="normal")
+            text_widget.insert("end", line + "\n")
+            text_widget.see("end")
+            text_widget.configure(state="disabled")
+
+    def _log_pane(self, paned, title: str, lines, height: int):
+        box = ttk.Frame(paned)
+        ttk.Label(box, text=title, foreground="#33475b").pack(anchor="w")
+        inner = ttk.Frame(box)
+        inner.pack(fill="both", expand=True)
+        text = tk.Text(inner, wrap="none", font=("Consolas", 9),
+                       height=height)
+        scroll = ttk.Scrollbar(inner, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=scroll.set)
+        text.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        text.insert("end", "\n".join(lines) + "\n")
+        text.see("end")
+        text.configure(state="disabled")
+        paned.add(box, weight=height)
+        return text
 
     def _show_log(self):
         if self.log_window is not None and self.log_window.winfo_exists():
@@ -1127,19 +1149,14 @@ class App(tk.Tk):
             return
         win = tk.Toplevel(self)
         win.title("运行日志")
-        win.geometry("760x360")
+        win.geometry("760x600")
         win.transient(self)
-        frame = ttk.Frame(win)
-        frame.pack(fill="both", expand=True, padx=8, pady=8)
-        text = tk.Text(frame, wrap="none", font=("Consolas", 9))
-        scroll = ttk.Scrollbar(frame, orient="vertical", command=text.yview)
-        text.configure(yscrollcommand=scroll.set)
-        text.pack(side="left", fill="both", expand=True)
-        scroll.pack(side="right", fill="y")
-        text.insert("end", "\n".join(self.logs) + "\n")
-        text.see("end")
-        text.configure(state="disabled")
-        self.log_window, self.log_text = win, text
+        paned = ttk.Panedwindow(win, orient="vertical")
+        paned.pack(fill="both", expand=True, padx=8, pady=8)
+        self.log_text = self._log_pane(paned, "主日志", self.logs, 14)
+        self.passive_text = self._log_pane(paned, "被动日志",
+                                           self.passive_logs, 6)
+        self.log_window = win
 
     # ---------------------------------------------------------- 退出
     def _on_close(self):

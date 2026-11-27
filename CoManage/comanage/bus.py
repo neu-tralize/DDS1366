@@ -85,8 +85,9 @@ class BusWorker(threading.Thread):
     def _emit(self, kind: str, **data):
         self.events.put(Event(kind, data))
 
-    def _log(self, text: str):
-        self._emit("log", text=str(text))
+    def _log(self, text: str, passive: bool = False):
+        self._emit("log", text=str(text),
+                   channel="passive" if passive else "main")
 
     def _should_stop(self) -> bool:
         return self._stop_requested.is_set() or self.cancel.is_set()
@@ -156,10 +157,10 @@ class BusWorker(threading.Thread):
                 self._on_passive_frame if self.passive else None)
         if self.passive:
             self._emit("passive", state="on", detail="被动刷新：监听主站查询")
-            self._log("被动刷新已开启：只监听总线，不发送任何帧")
+            self._log("被动刷新已开启：只监听总线，不发送任何帧", passive=True)
         else:
             self._emit("passive", state="off", detail="被动刷新已关闭")
-            self._log("被动刷新已关闭")
+            self._log("被动刷新已关闭", passive=True)
 
     def _pump_passive(self):
         if self.link is None or self.scheduler is None:
@@ -185,7 +186,7 @@ class BusWorker(threading.Thread):
                 return
         except Exception as exc:
             # 解析异常不能抛回任务循环，否则会中断正在执行的任务
-            self._log(f"被动刷新解析异常：{exc}")
+            self._log(f"被动刷新解析异常：{exc}", passive=True)
             return
         self._emit("meter", address=address, energy=energy, relay=relay,
                    relay_code=code, updated=time.strftime("%H:%M:%S"),
