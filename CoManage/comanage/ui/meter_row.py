@@ -89,15 +89,15 @@ class MeterRow(ttk.Frame):
             row=0, column=0, sticky="w", padx=(6, 0))
 
         self.name_label = ttk.Label(self, text=self._short(meter.name, 7),
-                                     font=("Microsoft YaHei UI", 9, "bold"))
+                                     font=("Microsoft YaHei UI", 10, "bold"))
         self.name_label.grid(row=0, column=1, sticky="w", padx=4)
 
         self.address_label = ttk.Label(self, text=meter.address,
-                                       font=("Consolas", 9))
+                                       font=("Consolas", 10))
         self.address_label.grid(row=0, column=2, sticky="w", padx=4)
 
         self.group_label = tk.Label(self, bd=0, padx=6, pady=1,
-                                    font=("Microsoft YaHei UI", 8),
+                                    font=("Microsoft YaHei UI", 10),
                                     cursor="hand2")
         self.group_label.grid(row=0, column=3, sticky="w", padx=4)
         self.set_group(meter.group)
@@ -109,12 +109,12 @@ class MeterRow(ttk.Frame):
 
         self.energy_var = tk.StringVar(value="—")
         self.energy_label = ttk.Label(self, textvariable=self.energy_var,
-                                      font=("Consolas", 8))
+                                      font=("Consolas", 10))
         self.energy_label.grid(row=0, column=4, sticky="w", padx=4)
 
         self.relay_var = tk.StringVar(value="—")
         self.relay_label = ttk.Label(self, textvariable=self.relay_var,
-                                     font=("Microsoft YaHei UI", 9))
+                                     font=("Microsoft YaHei UI", 10))
         self.relay_label.grid(row=0, column=5, sticky="w", padx=4)
 
         self.refresh_button = ttk.Button(self, text="刷新", width=5,
@@ -135,13 +135,17 @@ class MeterRow(ttk.Frame):
         actions = ttk.Frame(self, style="Row.TFrame")
         actions.grid(row=0, column=8, sticky="e", padx=(2, 6), pady=2)
         buttons = [
-            ttk.Button(actions, text="拉闸", width=5, style="Danger.TButton",
+            ttk.Button(actions, text="拉闸", width=5,
+                       style="DangerAction.TButton",
                        command=lambda: on_trip(meter)),
             ttk.Button(actions, text="合闸", width=5,
+                       style="Action.TButton",
                        command=lambda: on_close(meter)),
             ttk.Button(actions, text="查询", width=5,
+                       style="Action.TButton",
                        command=lambda: on_info(meter)),
             ttk.Button(actions, text="监测", width=5,
+                       style="Action.TButton",
                        command=lambda: on_monitor(meter)),
         ]
         for button in buttons:

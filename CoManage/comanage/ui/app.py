@@ -76,8 +76,20 @@ class App(tk.Tk):
                         foreground="#33475b")
         style.configure("Row.TFrame")
         style.configure("Danger.TButton", foreground="#b00020")
+        # 10 号字下压内边距、收窄最小字符宽，使按钮像素尺寸与 9 号时一致
+        style.configure("Bar.TButton", font=("Microsoft YaHei UI", 10),
+                        padding=(3, 4), width=-10)
+        style.configure("Action.TButton", font=("Microsoft YaHei UI", 10),
+                        padding=(3, 4))
+        style.configure("DangerAction.TButton", foreground="#b00020",
+                        font=("Microsoft YaHei UI", 10), padding=(3, 4))
+        style.configure("PassiveOn.TButton", foreground="#1b5e20")
         style.configure("Small.TButton", padding=(3, 0),
                         font=("Microsoft YaHei UI", 8))
+        style.configure("Green.Horizontal.TProgressbar",
+                        background="#06B025", lightcolor="#06B025",
+                        darkcolor="#06B025", troughcolor="#F0F0F0",
+                        bordercolor="#BCBCBC")
         style.configure("Treeview", rowheight=22)
 
     def _build(self):
@@ -90,14 +102,16 @@ class App(tk.Tk):
         self.port_label = ttk.Label(bar, text=self._port_text(),
                                     foreground="#555")
         self.port_label.pack(side="left", padx=(8, 16))
-        self.connect_button = ttk.Button(bar, text="连接",
+        self.connect_button = ttk.Button(bar, text="连接", style="Bar.TButton",
                                          command=self._connect)
         self.connect_button.pack(side="left")
         self.disconnect_button = ttk.Button(bar, text="断开",
+                                            style="Bar.TButton",
                                             command=self._disconnect,
                                             state="disabled")
         self.disconnect_button.pack(side="left", padx=4)
         self.cancel_button = ttk.Button(bar, text="取消任务",
+                                        style="Bar.TButton",
                                         command=self._cancel_task,
                                         state="disabled")
         self.cancel_button.pack(side="left", padx=(12, 4))
@@ -107,10 +121,13 @@ class App(tk.Tk):
                                          command=self._toggle_passive,
                                          state="disabled")
         self.passive_button.pack(side="left")
-        ttk.Button(bar, text="设置", command=self._settings).pack(side="right")
-        ttk.Button(bar, text="分组设置", command=self._group_settings).pack(
+        ttk.Button(bar, text="设置", style="Bar.TButton",
+                   command=self._settings).pack(side="right")
+        ttk.Button(bar, text="分组设置", style="Bar.TButton",
+                   command=self._group_settings).pack(
             side="right", padx=4)
-        ttk.Button(bar, text="日志", command=self._show_log).pack(
+        ttk.Button(bar, text="日志", style="Bar.TButton",
+                   command=self._show_log).pack(
             side="right", padx=4)
 
         tools = ttk.Frame(self, padding=(8, 0, 8, 6))
@@ -198,7 +215,8 @@ class App(tk.Tk):
         status.pack(fill="x", side="bottom")
         self.status_var = tk.StringVar(value="就绪")
         ttk.Label(status, textvariable=self.status_var).pack(side="left")
-        self.progress = ttk.Progressbar(status, length=180, mode="determinate")
+        self.progress = ttk.Progressbar(status, length=180, mode="determinate",
+                                       style="Green.Horizontal.TProgressbar")
         self.progress.pack(side="right", padx=6)
         self.count_var = tk.StringVar()
         ttk.Label(status, textvariable=self.count_var,
@@ -274,7 +292,15 @@ class App(tk.Tk):
         self.update_idletasks()
         self.canvas.configure(scrollregion=self.canvas.bbox("all"))
         self.canvas.yview_moveto(0)
-        self.count_var.set(f"共 {len(self.meters)} 块，显示 {len(self.visible_rows)} 块")
+        self._update_counts()
+
+    def _update_counts(self):
+        known = sum(1 for row in self.rows
+                    if row.energy_var.get() != "—"
+                    and row.relay_var.get() != "—")
+        self.count_var.set(
+            f"共 {len(self.meters)} 块，显示 {len(self.visible_rows)} 块，"
+            f"状态已知 {known} 块")
 
     def _check_visible(self, value: bool):
         for row in self.visible_rows:
@@ -402,15 +428,16 @@ class App(tk.Tk):
         detail = data.get("detail") or ""
         if state == "on":
             self.passive = True
-            self.passive_button.configure(text="退出被动刷新")
+            self.passive_button.configure(text="退出被动刷新",
+                                          style="PassiveOn.TButton")
             self.status_var.set(detail or "被动刷新中")
         elif state == "off":
             self.passive = False
-            self.passive_button.configure(text="被动刷新")
+            self.passive_button.configure(text="被动刷新", style="TButton")
             self.status_var.set(detail or "被动刷新已关闭")
         else:
             self.passive = False
-            self.passive_button.configure(text="被动刷新")
+            self.passive_button.configure(text="被动刷新", style="TButton")
             self.status_var.set(detail or "被动刷新启动失败")
             if detail:
                 self.append_log(detail)
@@ -903,6 +930,7 @@ class App(tk.Tk):
                            code=data.get("relay_code", ""),
                            updated=data.get("updated"),
                            error=error)
+        self._update_counts()
         if data.get("source") == "passive" and not error:
             self.append_log(f"被动刷新 {row.meter.name} {address}："
                             f"{data.get('energy') or '—'}，"

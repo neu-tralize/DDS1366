@@ -8,14 +8,13 @@ from tkinter import ttk
 from .. import tasks
 from ..store import Meter
 
+# 正常应答保持默认前景色，仅异常结果整行着色
 STATUS_TAGS = {
-    "ok": ("success", "#1b5e20"),
-    "late": ("success", "#1b5e20"),
-    "err": ("fail", "#b00020"),
-    "timeout": ("fail", "#b00020"),
-    "failed": ("fail", "#b00020"),
-    "no_master": ("fail", "#8a5a00"),
-    "aborted": ("muted", "#555555"),
+    "err": "fail",
+    "timeout": "fail",
+    "failed": "fail",
+    "no_master": "warn",
+    "aborted": "muted",
 }
 
 
@@ -46,8 +45,8 @@ class QueryDialog(tk.Toplevel):
             self.tree.heading(key, text=titles[key])
             self.tree.column(key, width=widths[key],
                              anchor="w" if key != "status" else "center")
-        self.tree.tag_configure("success", foreground="#1b5e20")
         self.tree.tag_configure("fail", foreground="#b00020")
+        self.tree.tag_configure("warn", foreground="#8a5a00")
         self.tree.tag_configure("muted", foreground="#555555")
         self.tree.pack(fill="both", expand=True, padx=10)
 
@@ -67,15 +66,16 @@ class QueryDialog(tk.Toplevel):
         if not self.winfo_exists():
             return
         text_status = tasks.status_text(status)
-        tag = STATUS_TAGS.get(status, ("muted", ""))[0]
+        tag = STATUS_TAGS.get(status, "")
+        tags = (tag,) if tag else ()
         item = f"{di:08X}"
         if item in self.rows:
             self.tree.item(self.rows[item], values=(name, text_status, value,
-                                                    raw, detail), tags=(tag,))
+                                                    raw, detail), tags=tags)
         else:
             self.rows[item] = self.tree.insert(
                 "", "end", values=(name, text_status, value or "—", raw,
-                                   detail), tags=(tag,))
+                                   detail), tags=tags)
         self.summary.set(f"已返回 {len(self.rows)} 项")
 
     def finish(self, group: str | None, csv_group: str, ok_items: int,
