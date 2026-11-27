@@ -41,6 +41,8 @@ class App(tk.Tk):
         self.refreshing: set[str] = set()
         self.connected = False
         self.conn_state = "disconnected"
+        self.passive = False
+        self.passive_pending = False
         self.task_seq = 0
         self.logs = deque(maxlen=500)
         self.log_window = None
@@ -99,6 +101,12 @@ class App(tk.Tk):
                                         command=self._cancel_task,
                                         state="disabled")
         self.cancel_button.pack(side="left", padx=(12, 4))
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y",
+                                                   padx=6)
+        self.passive_button = ttk.Button(bar, text="被动刷新",
+                                         command=self._toggle_passive,
+                                         state="disabled")
+        self.passive_button.pack(side="left")
         ttk.Button(bar, text="设置", command=self._settings).pack(side="right")
         ttk.Button(bar, text="分组设置", command=self._group_settings).pack(
             side="right", padx=4)
@@ -377,6 +385,37 @@ class App(tk.Tk):
         self.status_var.set("正在取消，等待当前天窗结束 …")
         self.bus.cancel_current()
 
+    def _toggle_passive(self):
+        if self.busy:
+            self._notify_busy()
+            return
+        if not self.connected:
+            self.status_var.set("串口未连接，请先连接")
+            return
+        self.passive_pending = True
+        self.passive_button.configure(state="disabled")
+        self.bus.set_passive(not self.passive)
+
+    def _on_passive(self, data: dict):
+        state = data.get("state")
+        self.passive_pending = False
+        detail = data.get("detail") or ""
+        if state == "on":
+            self.passive = True
+            self.passive_button.configure(text="退出被动刷新")
+            self.status_var.set(detail or "被动刷新中")
+        elif state == "off":
+            self.passive = False
+            self.passive_button.configure(text="被动刷新")
+            self.status_var.set(detail or "被动刷新已关闭")
+        else:
+            self.passive = False
+            self.passive_button.configure(text="被动刷新")
+            self.status_var.set(detail or "被动刷新启动失败")
+            if detail:
+                self.append_log(detail)
+        self._update_controls()
+
     def _notify_busy(self):
         self.status_var.set("任务进行中，请等待完成或点击“取消任务”")
 
@@ -405,6 +444,9 @@ class App(tk.Tk):
             state="normal" if self.connected and not self.busy else "disabled")
         self.cancel_button.configure(
             state="normal" if self.busy else "disabled")
+        self.passive_button.configure(
+            state="normal" if ready and not self.passive_pending
+            else "disabled")
 
     # ---------------------------------------------------------- 任务提交
     def _make_target(self, meter: Meter) -> Target | None:
@@ -789,6 +831,8 @@ class App(tk.Tk):
             self._on_monitor(data)
         elif kind == "monitor_done":
             self._on_monitor_done(data)
+        elif kind == "passive":
+            self._on_passive(data)
 
     def _on_conn(self, data: dict):
         state = data.get("state")
@@ -859,6 +903,10 @@ class App(tk.Tk):
                            code=data.get("relay_code", ""),
                            updated=data.get("updated"),
                            error=error)
+        if data.get("source") == "passive" and not error:
+            self.append_log(f"被动刷新 {row.meter.name} {address}："
+                            f"{data.get('energy') or '—'}，"
+                            f"{data.get('relay') or '—'}")
         if error:
             self.append_log(f"{row.meter.name} {address}：{error}")
 

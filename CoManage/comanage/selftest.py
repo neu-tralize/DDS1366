@@ -102,6 +102,25 @@ def test_combo():
     assert relay_text("", "合闸正常 (0000)") == "合闸正常 (0000)"
 
 
+def test_passive_frame():
+    aw = p.wire_addr_of("000000000123")
+    query = p.build_read(aw, tasks.REFRESH_DI)
+    assert tasks.combo_from_frame(p.find_frames(query)[0][0]) is None
+
+    data = p.add33(p.di_le_bytes(tasks.REFRESH_DI)) + p.add33(_combo(123456, b"\x08\x06"))
+    resp = p.build_frame(aw, 0x91, data)
+    addr, energy, relay, code = tasks.combo_from_frame(p.find_frames(resp)[0][0])
+    assert addr == "000000000123" and energy == "1234.56 kWh"
+    assert code == "0806" and "定时拉闸" in relay
+
+    other = p.build_frame(aw, 0x91, p.add33(p.di_le_bytes(0x02010100))
+                          + p.add33(b"\x00\x00"))
+    assert tasks.combo_from_frame(p.find_frames(other)[0][0]) is None
+
+    exc = p.build_frame(aw, 0xD1, p.add33(b"\x02"))
+    assert tasks.combo_from_frame(p.find_frames(exc)[0][0]) is None
+
+
 def test_task():
     task = tasks.Task(kind=tasks.KIND_REFRESH)
     assert task.task_id == 0 and task.targets == []

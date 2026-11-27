@@ -35,6 +35,7 @@ class BusWorker(threading.Thread):
         self.link: Link | None = None
         self.scheduler: CoexistScheduler | None = None
         self.client: Client | None = None
+        self.passive = False
 
     # ---------------------------------------------------------- 外部接口
     def connect(self, cfg: dict):
@@ -45,6 +46,9 @@ class BusWorker(threading.Thread):
 
     def submit(self, task: Task):
         self.cmds.put(("task", task))
+
+    def set_passive(self, enabled: bool):
+        self.cmds.put(("passive", bool(enabled)))
 
     def cancel_current(self):
         self.cancel.set()
@@ -61,8 +65,10 @@ class BusWorker(threading.Thread):
     def run(self):
         while not self._stop_requested.is_set():
             try:
-                kind, payload = self.cmds.get(timeout=0.2)
+                kind, payload = self.cmds.get(timeout=0.05 if self.passive else 0.2)
             except queue.Empty:
+                if self.passive:
+                    self._pump_passive()
                 continue
             if kind == "connect":
                 self._connect(payload)
@@ -70,6 +76,8 @@ class BusWorker(threading.Thread):
                 self._disconnect(announce=True)
             elif kind == "task":
                 self._run_task(payload)
+            elif kind == "passive":
+                self._set_passive(payload)
             elif kind == "shutdown":
                 break
         self._disconnect(announce=False)
@@ -123,11 +131,65 @@ class BusWorker(threading.Thread):
 
     def _disconnect(self, announce: bool):
         had = self.link is not None
+        was_passive = self.passive
+        self.passive = False
+        if self.scheduler is not None:
+            self.scheduler.observer.on_frame = None
         if self.link is not None:
             self.link.close()
         self.link = self.scheduler = self.client = None
+        if was_passive:
+            self._emit("passive", state="off",
+                       detail="串口已断开，被动刷新已停止")
         if announce or had:
             self._emit("conn", state="disconnected", detail="串口未连接")
+
+    # ---------------------------------------------------------- 被动监听
+    def _set_passive(self, enabled: bool):
+        if enabled and (self.link is None or self.scheduler is None):
+            self.passive = False
+            self._emit("passive", state="error", detail="串口未连接，无法被动刷新")
+            return
+        self.passive = bool(enabled)
+        if self.scheduler is not None:
+            self.scheduler.observer.on_frame = (
+                self._on_passive_frame if self.passive else None)
+        if self.passive:
+            self._emit("passive", state="on", detail="被动刷新：监听主站查询")
+            self._log("被动刷新已开启：只监听总线，不发送任何帧")
+        else:
+            self._emit("passive", state="off", detail="被动刷新已关闭")
+            self._log("被动刷新已关闭")
+
+    def _pump_passive(self):
+        if self.link is None or self.scheduler is None:
+            return
+        try:
+            self.scheduler.observer.pump(0.05)
+        except Exception as exc:
+            self.passive = False
+            self.scheduler.observer.on_frame = None
+            self._emit("passive", state="error",
+                       detail=f"被动监听中断：{exc}")
+
+    def _on_passive_frame(self, frame: p.Frame):
+        if not self.passive:
+            return
+        try:
+            item = tasks.combo_from_frame(frame)
+            if item is None:
+                return
+            wire_addr, energy, relay, code = item
+            address = p.validate_address(wire_addr)
+            if address is None:
+                return
+        except Exception as exc:
+            # 解析异常不能抛回任务循环，否则会中断正在执行的任务
+            self._log(f"被动刷新解析异常：{exc}")
+            return
+        self._emit("meter", address=address, energy=energy, relay=relay,
+                   relay_code=code, updated=time.strftime("%H:%M:%S"),
+                   error="", source="passive")
 
     # ---------------------------------------------------------- 任务入口
     def _run_task(self, task: Task):

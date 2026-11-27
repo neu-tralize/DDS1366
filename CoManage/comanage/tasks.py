@@ -93,6 +93,22 @@ def combo_values(payload: bytes | None):
             p.relay_status_desc(payload[4:6]), code)
 
 
+def combo_from_frame(frame):
+    """从总线应答帧取 (地址, 电能, 继电器描述, 状态字)。
+
+    只认 F9010100 的正常读应答；主站请求、其他 DI 与异常应答返回 None。
+    """
+    if not frame.cs_ok or frame.ctrl != 0x91:
+        return None
+    raw = p.sub33(frame.data)
+    if len(raw) < 4 or int.from_bytes(raw[:4][::-1], "big") != REFRESH_DI:
+        return None
+    energy, relay, code = combo_values(raw[4:])
+    if not energy or not relay:
+        return None
+    return frame.addr_display, energy, relay, code
+
+
 def relay_tone(code: str) -> str:
     """继电器状态着色：ok / trip / transition / unknown。"""
     code = (code or "").upper()
