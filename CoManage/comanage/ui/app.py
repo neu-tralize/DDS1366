@@ -5,7 +5,7 @@ from __future__ import annotations
 import queue
 import tkinter as tk
 from collections import deque
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 from dds1366 import protocol as p
 
@@ -51,6 +51,10 @@ class App(tk.Tk):
         self.passive_text = None
         self.query_dialogs: dict[str, QueryDialog] = {}
         self.monitor_window: MonitorWindow | None = None
+        self.group_filter: set[str] | None = None
+        self.group_filter_popup: tk.Toplevel | None = None
+        self._gf_vars: dict[str, tk.BooleanVar] = {}
+        self._gf_all_var: tk.IntVar | None = None
 
         self.title("DDS1366 电表管理（共存总线）")
         self.geometry("1200x700")
@@ -86,6 +90,7 @@ class App(tk.Tk):
         style.configure("DangerAction.TButton", foreground="#b00020",
                         font=("Microsoft YaHei UI", 10), padding=(3, 4))
         style.configure("PassiveOn.TButton", foreground="#1b5e20")
+        style.configure("Search.TEntry", fieldbackground="#ffffff")
         style.configure("Small.TButton", padding=(3, 0),
                         font=("Microsoft YaHei UI", 8))
         style.configure("Green.Horizontal.TProgressbar",
@@ -136,14 +141,38 @@ class App(tk.Tk):
         tools.pack(fill="x")
         ttk.Label(tools, text="搜索").pack(side="left")
         self.search = tk.StringVar()
-        self.search.trace_add("write", lambda *_: self._apply_filter())
-        ttk.Entry(tools, textvariable=self.search, width=22).pack(
-            side="left", padx=(4, 10))
+        self.search.trace_add("write", self._on_search_changed)
+        self.search_entry = ttk.Entry(tools, textvariable=self.search, width=22,
+                                      style="Search.TEntry")
+        self.search_entry.pack(side="left", padx=(4, 10))
+        # 画布底色与输入区一致，尺寸收在框内；子控件无法真正透明
+        glyph = max(10, tkfont.nametofont("TkDefaultFont").metrics("linespace") - 4)
+        side = glyph + 2
+        self.search_clear = tk.Canvas(self.search_entry, width=side, height=side,
+                                      bg="#ffffff", highlightthickness=0,
+                                      bd=0, cursor="hand2")
+        self._clear_items = (
+            self.search_clear.create_line(2, 2, side - 2, side - 2,
+                                          fill="#999999", width=2),
+            self.search_clear.create_line(side - 2, 2, 2, side - 2,
+                                          fill="#999999", width=2),
+        )
+        self.search_clear.bind("<Button-1>", lambda _e: self.search.set(""))
+        self.search_clear.bind(
+            "<Enter>", lambda _e: self._tint_clear("#333333"))
+        self.search_clear.bind(
+            "<Leave>", lambda _e: self._tint_clear("#999999"))
         ttk.Button(tools, text="全选", width=6,
                    command=lambda: self._check_visible(True)).pack(side="left")
         ttk.Button(tools, text="全不选", width=7,
                    command=lambda: self._check_visible(False)).pack(
             side="left", padx=4)
+        self.group_filter_button = ttk.Button(
+            tools, text="按组筛选", command=self._toggle_group_popup)
+        self.group_filter_button.pack(side="left")
+        self.bind("<Button-1>", self._on_root_button, add="+")
+        self.bind("<Configure>", self._on_root_configure, add="+")
+        self.bind("<Unmap>", self._on_root_unmap, add="+")
 
         self.action_buttons = []
         self.edit_buttons = []
@@ -160,7 +189,7 @@ class App(tk.Tk):
         ttk.Separator(tools, orient="vertical").pack(side="left", fill="y",
                                                      padx=6)
         add_button("刷新选中", lambda: self._batch(tasks.KIND_REFRESH))
-        add_button("查询选中", lambda: self._batch(tasks.KIND_INFO))
+        add_button("批量改组", self._batch_group)
         add_button("批量拉闸", lambda: self._batch(tasks.KIND_TRIP),
                    "Danger.TButton")
         add_button("批量合闸", lambda: self._batch(tasks.KIND_CLOSE))
@@ -280,11 +309,26 @@ class App(tk.Tk):
             self.row_by_address.setdefault(meter.address, row)
         self._apply_filter()
 
+    def _tint_clear(self, color: str):
+        for item in self._clear_items:
+            self.search_clear.itemconfigure(item, fill=color)
+
+    def _on_search_changed(self, *_args):
+        if self.search.get():
+            self.search_clear.place(relx=1.0, rely=0.5, anchor="e", x=-6)
+        else:
+            self.search_clear.place_forget()
+        self._apply_filter()
+
     def _apply_filter(self):
         tokens = self.search.get().lower().split()
         self.visible_rows = []
         for row in self.rows:
             meter = row.meter
+            if self.group_filter is not None \
+                    and config.normalize_group(meter.group) not in self.group_filter:
+                row.grid_remove()
+                continue
             hay = f"{meter.name} {meter.address} {meter.group} {meter.note}".lower()
             if tokens and not all(token in hay for token in tokens):
                 row.grid_remove()
@@ -307,6 +351,121 @@ class App(tk.Tk):
     def _check_visible(self, value: bool):
         for row in self.visible_rows:
             row.checked.set(value)
+
+    def _group_filter_codes(self) -> list[str]:
+        codes = ["--"]
+        for code in self.groups:
+            code = config.normalize_group(code)
+            if code != "--" and code not in codes:
+                codes.append(code)
+        for meter in self.meters:
+            code = config.normalize_group(meter.group)
+            if code not in codes:
+                codes.append(code)
+        return codes
+
+    def _group_filter_selected(self) -> set[str]:
+        codes = set(self._group_filter_codes())
+        if self.group_filter is None:
+            return codes
+        return codes & self.group_filter
+
+    def _prune_group_filter(self):
+        if self.group_filter is None:
+            return
+        pruned = set(self.group_filter) & set(self._group_filter_codes())
+        if self.group_filter and not pruned:
+            pruned = None
+        self.group_filter = pruned
+
+    def _toggle_group_popup(self):
+        if self.group_filter_popup is not None:
+            self._close_group_popup()
+            return
+        self._prune_group_filter()
+        codes = self._group_filter_codes()
+        selected = self._group_filter_selected()
+        win = tk.Toplevel(self)
+        win.overrideredirect(True)
+        win.bind("<Escape>", lambda _e: self._close_group_popup())
+        self.group_filter_popup = win
+        self._gf_vars = {}
+        frame = tk.Frame(win, bd=1, relief="solid", bg="#ffffff")
+        frame.pack(fill="both", expand=True)
+        count = sum(1 for code in codes if code in selected)
+        self._gf_all_var = tk.IntVar(
+            value=1 if count == len(codes) else (0 if count == 0 else -1))
+        self._gf_check(frame, "全部", self._gf_all_var, self._gf_toggle_all,
+                       tristatevalue=-1)
+        tk.Frame(frame, height=1, bg="#c8c8c8").pack(fill="x", padx=4, pady=2)
+        for code in codes:
+            var = tk.BooleanVar(value=code in selected)
+            self._gf_vars[code] = var
+            self._gf_check(frame,
+                           config.group_label(code, self.protect, self.trip),
+                           var, lambda c=code: self._gf_toggle(c))
+        self.update_idletasks()
+        button = self.group_filter_button
+        x = button.winfo_rootx()
+        y = button.winfo_rooty() + button.winfo_height() + 2
+        win.geometry(f"+{x}+{y}")
+        win.lift()
+
+    @staticmethod
+    def _gf_check(parent, text, var, command, tristatevalue=None):
+        options = {}
+        if tristatevalue is not None:
+            options["tristatevalue"] = tristatevalue
+        tk.Checkbutton(parent, text=text, variable=var, command=command,
+                       anchor="w", justify="left", bg="#ffffff",
+                       activebackground="#f0f0f0",
+                       font=("Microsoft YaHei UI", 10),
+                       padx=8, pady=2, **options).pack(fill="x")
+
+    def _gf_toggle_all(self):
+        codes = list(self._gf_vars)
+        selected = {code for code, var in self._gf_vars.items() if var.get()}
+        selected = set(codes) if selected < set(codes) else set()
+        self._gf_apply(selected, codes)
+
+    def _gf_toggle(self, code: str):
+        # 点击时 Tk 已先翻转该复选框，这里直接采用当前各框状态
+        codes = list(self._gf_vars)
+        selected = {c for c, var in self._gf_vars.items() if var.get()}
+        self._gf_apply(selected, codes)
+
+    def _gf_apply(self, selected: set[str], codes: list[str]):
+        all_selected = selected >= set(codes)
+        self.group_filter = None if all_selected else set(selected)
+        for code, var in self._gf_vars.items():
+            var.set(code in selected)
+        if self._gf_all_var is not None:
+            checked = len(selected)
+            self._gf_all_var.set(
+                1 if checked == len(codes) else (0 if checked == 0 else -1))
+        self._apply_filter()
+
+    def _close_group_popup(self):
+        if self.group_filter_popup is not None:
+            self.group_filter_popup.destroy()
+            self.group_filter_popup = None
+            self._gf_vars = {}
+            self._gf_all_var = None
+
+    def _on_root_button(self, event):
+        if self.group_filter_popup is None:
+            return
+        if event.widget is self.group_filter_button:
+            return
+        self._close_group_popup()
+
+    def _on_root_configure(self, event):
+        if event.widget is self and self.group_filter_popup is not None:
+            self._close_group_popup()
+
+    def _on_root_unmap(self, event):
+        if event.widget is self and self.group_filter_popup is not None:
+            self._close_group_popup()
 
     def _checked(self) -> list[MeterRow]:
         return [row for row in self.rows if row.checked.get()]
@@ -364,6 +523,8 @@ class App(tk.Tk):
         except OSError as exc:
             dialogs.show_error(self, "保存配置失败", str(exc))
             return
+        self._prune_group_filter()
+        self._apply_filter()
         for row in self.rows:
             row.protect = self.protect
             row.trip = self.trip
@@ -404,6 +565,8 @@ class App(tk.Tk):
         except OSError as exc:
             dialogs.show_error(self, "保存配置失败", str(exc))
             return
+        self._prune_group_filter()
+        self._apply_filter()
         self.append_log("分组列表：" + "、".join(groups))
         self.status_var.set("分组列表已保存")
 
@@ -624,13 +787,6 @@ class App(tk.Tk):
                     "刷新电能与继电器状态。\n是否继续？" + note):
                 return
             label = f"批量刷新 {count} 块"
-        elif kind == tasks.KIND_INFO:
-            if not dialogs.confirm(
-                    self, "批量查询",
-                    f"对勾选的 {count} 块表执行完整信息查询。\n"
-                    "每块表需要多个天窗，耗时较长。是否继续？" + note):
-                return
-            label = f"批量查询 {count} 块"
         elif kind == tasks.KIND_TRIP:
             preview = "、".join(f"{t.name}" for t in targets[:6])
             if count > 6:
@@ -653,6 +809,40 @@ class App(tk.Tk):
                 return
             label = f"批量合闸 {count} 块"
         self._start(Task(kind=kind, targets=targets, label=label))
+
+    def _batch_group(self):
+        if not self._ensure_ready():
+            return
+        rows = self._checked()
+        if not rows:
+            self.status_var.set("请先勾选要改组的电表")
+            return
+        targets, skipped = self._collect_targets(rows)
+        if not targets:
+            dialogs.show_error(
+                self, "无法执行",
+                "勾选行中没有可用电表。" + self._skip_note(skipped))
+            return
+        current_groups = {t.group for t in targets}
+        current = (next(iter(current_groups))
+                   if len(current_groups) == 1 else "--")
+        group = dialogs.ask_group(self, current, self.groups)
+        if not group:
+            return
+        count = len(targets)
+        preview = "、".join(t.name for t in targets[:6])
+        if count > 6:
+            preview += " …"
+        if not dialogs.confirm(
+                self, "批量设置保电组",
+                f"将对勾选的 {count} 块表把广播分组号改为 {group}：\n"
+                f"{preview}\n\n"
+                "程序会逐表读参数块、只改 byte[2]、写入并回读校验。\n"
+                "确认写入？" + self._skip_note(skipped)):
+            return
+        self._start(Task(kind=tasks.KIND_SET_GROUP, targets=targets,
+                         group=group,
+                         label=f"批量设组 {count} 块 → {group}"))
 
     def _refresh_group(self):
         if not self._ensure_ready():
@@ -1004,6 +1194,7 @@ class App(tk.Tk):
             row.set_group(group)
         if self._save_csv():
             self.status_var.set(f"{meter.name} 组号已同步为 {group}")
+            self._apply_filter()
             return True
         meter.group = old
         if row is not None:
@@ -1029,6 +1220,7 @@ class App(tk.Tk):
         else:
             row.meter.group = old
             row.set_group(old)
+        self._apply_filter()
 
     def _on_group_read(self, data: dict):
         address = data.get("address")
